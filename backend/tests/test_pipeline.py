@@ -103,7 +103,8 @@ def test_runner_recovers_and_publishes() -> None:
 
 
 @pytest.mark.parametrize("kwargs", [{"port": 0}, {"port": 65536}, {"detector": "bad"},
-                                   {"preprocess": "bad"}, {"fps": 0}])
+                                   {"preprocess": "bad"}, {"fps": 0}, {"idle_timeout_s": -1},
+                                   {"idle_timeout_s": float("inf")}, {"idle_timeout_s": float("nan")}])
 def test_settings_validation(kwargs: dict) -> None:
     with pytest.raises(ValueError):
         Settings(**kwargs)
@@ -114,6 +115,11 @@ def test_settings_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SKIN_MIRROR", "false")
     assert Settings.from_env().port == 8080
     assert Settings.from_env().mirror is False
+    monkeypatch.setenv("SKIN_IDLE_TIMEOUT_S", "0")
+    assert Settings.from_env().idle_timeout_s == 0
+    monkeypatch.setenv("SKIN_IDLE_TIMEOUT_S", "-5")
+    with pytest.raises(ValueError, match="SKIN_IDLE_TIMEOUT_S"):
+        Settings.from_env()
 
 
 def test_report_versions_ignore_generation_time() -> None:

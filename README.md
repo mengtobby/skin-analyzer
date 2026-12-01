@@ -95,7 +95,7 @@ camera ─► capture thread (latest frame only)
 - **Contrast against your own skin.** Every feature is detected as a difference from your face's own local baseline in CIELAB: a* for inflammation, L* for pigment, high-pass energy for texture, and a Hessian ridge filter for fine lines. Fixed colour thresholds would break across skin tones and lighting; local contrast doesn't. On the nose, dark spots are also compared with the skin directly above and below them, so a shadow or highlight running down the nose under side light isn't reported as pigment.
 - **Calibrated on real frames.** Detector thresholds and score ranges were tuned on live webcam frames: false detections were measured on the real face as captured, and sensitivity by injecting realistic synthetic lesions into those same frames. Spots are seeded at a strict threshold and measured at half their own peak, so faint spots keep their true size and strong lesions aren't inflated by their surrounding redness.
 - **Analysis cadence.** Heavy analysis runs every second frame; in between, tracked lesions are re-projected through the face landmarks, so overlays stay locked to the face at full frame rate.
-- **Privacy.** Frames are never written to disk. The camera stream and reset endpoint only accept the app's own pages (origin and host checks). When the face has been gone for more than 1.5 s, all findings, tracks and scores are discarded, so the next person never sees earlier results.
+- **Privacy.** Frames are never written to disk. The camera stream and reset endpoint only accept the app's own pages (origin and host checks). When the face has been gone for more than 1.5 s, all findings, tracks and scores are discarded, so the next person never sees earlier results. The camera is released (its light goes off), and the server's findings discarded, once no dashboard window has been open for 60 s. A window that stays minimised for 10 s disconnects and counts as closed. Opening or restoring a window restarts the camera within a few seconds; a capture already on the Results or Treatments page is kept.
 - **Hardware acceleration.** ONNX Runtime uses the best available execution provider in this order: TensorRT → CUDA → DirectML → OpenVINO → CPU. On Intel Arc or other non-NVIDIA laptops, DirectML is used. The CUDA preprocessing kernel only activates when CuPy and an NVIDIA GPU are present.
 
 The wire format is specified in [docs/PROTOCOL.md](docs/PROTOCOL.md).
@@ -114,7 +114,10 @@ The wire format is specified in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 | `--no-mirror` | off | the selfie mirror view is the default |
 | `--host/--port` | 127.0.0.1:8000 | binding to a non-loopback host exposes your camera to the network; the server warns |
 | `--extra-origins` | — | extra trusted browser origins (comma-separated) |
+| `--idle-timeout-s` | 60 | release the camera after this long with no dashboard open; `0` keeps it open |
 | `--open` | off | open the dashboard in an Edge app window |
+
+If the port is already taken by a running Skin Analyzer, a second launch doesn't start another server: it reports the address and, with `--open` (as `start.ps1` uses), opens a window on the running one. If another program holds the port, startup stops and suggests a free `--port`.
 
 ### Using a phone as the camera
 

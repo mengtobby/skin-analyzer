@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STALL_MS, useSkinStream } from "./useSkinStream";
+import { FIRST_FRAME_MS, STALL_MS, useSkinStream } from "./useSkinStream";
+import { HIDDEN_PAUSE_MS } from "./connection";
 import { cameraStatus } from "./status";
 import { encodeFrame, frameFixture, healthFixture, reportFixture } from "../protocol/fixtures";
 
@@ -175,12 +176,12 @@ describe("stalled camera", () => {
     expect(result.current.stalled).toBe(false);
   });
 
-  it("flags a connection that never receives a frame but not a disconnected one", () => {
+  it("gives a starting camera longer for its first frame, but not a disconnected one", () => {
     const { result } = renderHook(() => useSkinStream());
-    act(() => { vi.advanceTimersByTime(STALL_MS + 1000); });
+    act(() => { vi.advanceTimersByTime(FIRST_FRAME_MS + 1000); });
     expect(result.current.stalled).toBe(false);
     act(() => MockSocket.instances[0].onopen?.());
-    act(() => { vi.advanceTimersByTime(STALL_MS - 1); });
+    act(() => { vi.advanceTimersByTime(FIRST_FRAME_MS - 1); });
     expect(result.current.stalled).toBe(false);
     act(() => { vi.advanceTimersByTime(1); });
     expect(result.current.stalled).toBe(true);
@@ -189,8 +190,88 @@ describe("stalled camera", () => {
   });
 });
 
+describe("hidden window", () => {
+  let visibility: DocumentVisibilityState = "visible";
+  beforeEach(() => {
+    visibility = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+  });
+  const setVisibility = (next: DocumentVisibilityState) => {
+    visibility = next;
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  };
+
+  it("closes the stream after the window stays hidden and reconnects when shown", async () => {
+    const { result } = renderHook(() => useSkinStream());
+    const socket = MockSocket.instances[0];
+    act(() => socket.onopen?.());
+    await act(async () => { await socket.onmessage?.({ data: encodeFrame() }); });
+    await act(async () => { await socket.onmessage?.({ data: JSON.stringify({ type: "report", data: reportFixture }) }); });
+    expect(result.current.report).toEqual(reportFixture);
+    setVisibility("hidden");
+    act(() => { vi.advanceTimersByTime(HIDDEN_PAUSE_MS - 1); });
+    expect(socket.close).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(socket.close).toHaveBeenCalledOnce();
+    expect(result.current.connection).toBe("paused");
+    expect(result.current.headerRef.current).toBeNull();
+    expect(result.current.report).toBeNull();
+    expect(result.current.stalled).toBe(false);
+    act(() => { vi.advanceTimersByTime(60000); });
+    expect(MockSocket.instances).toHaveLength(1);  // no reconnect while hidden
+    setVisibility("visible");
+    expect(MockSocket.instances).toHaveLength(2);
+    expect(result.current.connection).toBe("connecting");
+    act(() => MockSocket.instances[1].onopen?.());
+    expect(result.current.connection).toBe("connected");
+  });
+
+  it("keeps the stream through a brief switch away", () => {
+    const { result } = renderHook(() => useSkinStream());
+    act(() => MockSocket.instances[0].onopen?.());
+    setVisibility("hidden");
+    act(() => { vi.advanceTimersByTime(HIDDEN_PAUSE_MS / 2); });
+    setVisibility("visible");
+    act(() => { vi.advanceTimersByTime(HIDDEN_PAUSE_MS * 2); });
+    expect(MockSocket.instances[0].close).not.toHaveBeenCalled();
+    expect(result.current.connection).toBe("connected");
+  });
+
+  it("ignores a socket released while it was still connecting", () => {
+    const { result } = renderHook(() => useSkinStream());
+    const stale = MockSocket.instances[0];
+    stale.close.mockImplementation(() => undefined);  // the close event arrives later
+    setVisibility("hidden");
+    act(() => { vi.advanceTimersByTime(HIDDEN_PAUSE_MS); });
+    act(() => { stale.onopen?.(); stale.onerror?.(); stale.onclose?.(); });
+    expect(result.current.connection).toBe("paused");
+    expect(result.current.error).toBeNull();
+    act(() => { vi.advanceTimersByTime(60000); });
+    expect(MockSocket.instances).toHaveLength(1);
+  });
+
+  it("pauses a window that starts out hidden", () => {
+    visibility = "hidden";
+    const { result } = renderHook(() => useSkinStream());
+    act(() => { vi.advanceTimersByTime(HIDDEN_PAUSE_MS); });
+    expect(result.current.connection).toBe("paused");
+    setVisibility("visible");
+    expect(MockSocket.instances).toHaveLength(2);
+  });
+
+  it("does not resume after unmount", () => {
+    const { unmount } = renderHook(() => useSkinStream());
+    setVisibility("hidden");
+    act(() => { vi.advanceTimersByTime(HIDDEN_PAUSE_MS); });
+    unmount();
+    setVisibility("visible");
+    expect(MockSocket.instances).toHaveLength(1);
+  });
+});
+
 describe("cameraStatus", () => {
   it.each([
+    ["paused", false, "Paused", "neutral"],
     ["connected", false, "Camera connected", "success"],
     ["connected", true, "No camera frames", "warning"],
     ["connecting", false, "Connecting", "neutral"],

@@ -26,6 +26,7 @@ class Settings:
     detector_model: Path = BACKEND / "models/skin_yolov8_seg.onnx"
     jpeg_quality: int = 75
     report_interval_s: float = 1.0
+    idle_timeout_s: float = 60.0
     host: str = "127.0.0.1"
     port: int = 8000
     dev: bool = False
@@ -53,6 +54,8 @@ class Settings:
             raise ValueError("jpeg_quality must be between 1 and 100")
         if not math.isfinite(self.report_interval_s) or self.report_interval_s <= 0:
             raise ValueError("report_interval_s must be finite and positive")
+        if not math.isfinite(self.idle_timeout_s) or self.idle_timeout_s < 0:
+            raise ValueError("idle_timeout_s must be finite and nonnegative (0 disables)")
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -61,6 +64,7 @@ class Settings:
             "settings_file": Path, "source": str, "host": str, "detector": str, "preprocess": str,
             "port": int, "width": int, "height": int, "fps": int,
             "max_frame_side": int, "jpeg_quality": int, "report_interval_s": float,
+            "idle_timeout_s": float,
             "extra_origins": lambda raw: tuple(x.strip() for x in raw.split(",") if x.strip()),
         }
         for key, convert in converters.items():

@@ -21,6 +21,7 @@ from ..capture import probe_cameras
 from ..config import Settings
 from ..user_settings import UserSettings, UserSettingsStore
 from ..pipeline import PipelineRunner, SourceBusyError, SourceSwitchError, build_default_runner
+from .idle import IdleCamera
 
 logger = logging.getLogger(__name__)
 
@@ -208,10 +209,13 @@ def create_app(settings: Settings | None = None, runner: PipelineRunner | None =
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         active = runner if runner is not None else build_default_runner(settings)
         app.state.runner = active
+        app.state.idle = IdleCamera(lambda: app.state.runner, settings.idle_timeout_s)
         try:
             await asyncio.to_thread(active.start)
+            app.state.idle.schedule()  # release the camera if no window ever connects
             yield
         finally:
+            await app.state.idle.shutdown()
             await asyncio.to_thread(active.close if hasattr(active, "close") else active.stop)
 
     app = FastAPI(lifespan=lifespan)
@@ -243,7 +247,10 @@ def _register_rest(app: FastAPI) -> None:
     @app.get("/api/health")
     async def health() -> dict:
         try:
-            return {"success": True, "data": _health(app.state.runner), "error": None}
+            data = _health(app.state.runner)
+            if app.state.idle.paused:
+                data["status"] = "idle"
+            return {"success": True, "data": data, "error": None}
         except Exception:
             logger.exception("Health lookup failed")
             return {"success": False, "data": None, "error": "Health lookup failed"}
@@ -287,11 +294,19 @@ def _register_routes(app: FastAPI) -> None:
             await socket.close(code=1013)
             return
         app.state.active_streams += 1
+        idle: IdleCamera = app.state.idle
         try:
+            try:
+                await idle.acquire()
+            except Exception:
+                logger.warning("Could not restart the camera for a new viewer", exc_info=True)
+                await socket.close(code=1011)
+                return
             await socket.accept()
             await _stream_session(socket, app.state.runner)
         finally:
             app.state.active_streams -= 1
+            await idle.release()
 
 
 def _source_view(runner: PipelineRunner) -> dict:
@@ -339,6 +354,12 @@ async def _camera_list(app: FastAPI) -> list[dict]:
 
 
 async def _change_source(app: FastAPI, spec: str) -> dict | JSONResponse:
+    try:
+        # A paused runner has no open camera; switching then would leave the new one orphaned.
+        await app.state.idle.ensure_running()
+    except Exception:
+        logger.warning("Could not restart the camera before an input change", exc_info=True)
+        return _settings_error(503, "The camera could not be restarted; try again")
     try:
         await asyncio.to_thread(app.state.runner.switch_source, spec)
     except SourceBusyError:

@@ -20,7 +20,7 @@ Every REST response is `{"success": bool, "data": <payload|null>, "error": <stri
 ```jsonc
 // Health
 {
-  "status": "ok",                      // "ok" | "degraded" (camera not delivering)
+  "status": "ok",                      // "ok" | "degraded" (camera not delivering) | "idle" (REST only: camera released, no viewers)
   "source": "camera:0",
   "camera_open": true,
   "frame_size": [1280, 720],
@@ -85,6 +85,17 @@ bytes 4+N..end    JPEG of the display frame (may be empty only if encoding faile
   input switch, to sessions currently showing a report; clients must clear the
   findings they display. Sessions receive no null before their first report or
   after they have already cleared it, including connections made after a clear.
+
+### Idle camera
+
+When no `/ws/stream` connection has been open for the idle timeout (60 s by default,
+`--idle-timeout-s`, `0` disables), the server stops capture, which closes the camera, and
+discards findings exactly as `/api/reset` does. `GET /api/health` then reports
+`"status": "idle"`. The next WebSocket connection restarts capture before the handshake
+completes, so the first frame can take a few seconds. If the camera cannot be reopened, the
+handshake is refused and the client retries. An input switch on an idle server restarts
+capture first. Clients close their stream after their page has been hidden for 10 s and
+reconnect when it becomes visible again.
 
 ### Client → server, text (JSON)
 

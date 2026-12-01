@@ -6,6 +6,9 @@ import type { FrameHeader, Health, Report } from "../protocol/types";
 /** A connected stream with no new frame for this long is reported as stalled
  * (camera covered, unplugged or taken by another app; phone stream paused). */
 export const STALL_MS = 3000;
+/** A camera opened for this connection (for example resuming after the server released it
+ * while idle) takes a few seconds before its first frame; don't call that a stall. */
+export const FIRST_FRAME_MS = 10000;
 
 export function useSkinStream() {
   const bitmapRef = useRef<ImageBitmap | null>(null);
@@ -28,7 +31,7 @@ export function useSkinStream() {
   useEffect(() => {
     setStalled(false);
     if (connection !== "connected") return;
-    const timer = setTimeout(() => setStalled(true), STALL_MS);
+    const timer = setTimeout(() => setStalled(true), header ? STALL_MS : FIRST_FRAME_MS);
     return () => clearTimeout(timer);
   }, [header, connection]);
 
